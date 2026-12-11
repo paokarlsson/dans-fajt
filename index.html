@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#062a2f">
+<title>Dansspel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#062a2f;--ink:#f4fbf8;--a:#ff5a4e;--b:#ffe14d;--c:#4df0c0;--mute:#9cc3bd}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+canvas,video{position:fixed;inset:0;width:100%;height:100%}
+video{opacity:0;pointer-events:none}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));text-align:center;background:rgba(6,42,47,.9);overflow-y:auto}
+.hidden{display:none!important}
+h1,h2{font:400 clamp(44px,14vw,88px)/1 Bungee,sans-serif;margin:0;color:var(--b)}
+h2{font-size:clamp(32px,9vw,52px)}
+.lead{font-size:18px;margin:0;max-width:30ch}
+.how{text-align:left;margin:0;padding-left:22px;max-width:34ch;color:var(--mute)}
+.how li{margin:4px 0}
+button{font:800 18px Rubik,sans-serif;border:0;border-radius:999px;min-height:48px;padding:0 28px;cursor:pointer;color:var(--bg)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.go{background:var(--a);color:#fff;min-width:220px;min-height:58px;font-size:22px}
+.go:disabled{opacity:.5}
+.ghost{background:transparent;color:var(--ink);border:2px solid var(--mute)}
+.seg{display:flex;gap:6px;background:rgba(255,255,255,.08);padding:5px;border-radius:999px}
+.seg button{background:transparent;color:var(--ink);min-width:110px}
+.seg button[aria-pressed=true]{background:var(--b);color:var(--bg)}
+.status{min-height:1.5em;margin:0;color:var(--b);max-width:34ch}
+.note{font-size:13px;color:var(--mute);margin:0;max-width:34ch}
+#hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:max(12px,env(safe-area-inset-top)) 18px 0;pointer-events:none}
+#hud small{display:block;font-size:13px;color:var(--mute)}
+#hud b{font:400 30px/1 Bungee,sans-serif}
+#hud .r{text-align:right}
+#hud .r b{color:var(--b)}
+#quit{position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));background:rgba(0,0,0,.35);color:var(--ink);font-size:15px;min-height:44px;padding:0 18px}
+.grade{font:400 96px/1 Bungee,sans-serif;color:var(--a)}
+.big{font:400 40px/1 Bungee,sans-serif}
+.stats{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px;text-align:left}
+.stats b{color:var(--b)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<video id="vid" playsinline muted autoplay></video>
+<canvas id="cv"></canvas>
+
+<div id="hud" class="hidden"><div><small>Poäng</small><b id="sc">0</b></div><div class="r"><small>Kombo</small><b id="cb">0</b></div></div>
+<button id="quit" class="hidden">Avsluta</button>
+
+<div id="menu" class="screen">
+  <h1>Dansspel</h1>
+  <p class="lead">Träffa ringarna med händerna i takt med musiken.</p>
+  <ol class="how">
+    <li>Ställ mobilen stadigt i stående läge, ungefär i bröst- eller höfthöjd.</li>
+    <li>Backa 2–3 meter så att hela överkroppen och armarna syns.</li>
+    <li>Höj ljudet. Ringen krymper – var där när den möter cirkeln.</li>
+  </ol>
+  <div class="seg" role="group" aria-label="Svårighetsgrad">
+    <button data-d="easy" aria-pressed="false">Lätt</button>
+    <button data-d="normal" aria-pressed="true">Normal</button>
+  </div>
+  <button id="start" class="go">Starta</button>
+  <p id="status" class="status" aria-live="polite"></p>
+  <p class="note">Bilden analyseras direkt i din webbläsare och skickas ingenstans.</p>
+</div>
+
+<div id="end" class="screen hidden">
+  <h2>Resultat</h2>
+  <div id="grade" class="grade"></div>
+  <div id="final" class="big"></div>
+  <ul id="stats" class="stats"></ul>
+  <button id="again" class="go">Spela igen</button>
+  <button id="toMenu" class="ghost">Byt svårighetsgrad</button>
+</div>
+
+<script type="module">
+{
+const $=s=>document.querySelector(s);
+const cv=$('#cv'),ctx=cv.getContext('2d'),video=$('#vid');
+let W=0,H=0;
+function resize(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',resize);resize();
+
+/* ---------- inställningar ---------- */
+const BPM=112,BEAT=60/BPM,BARS=34,LEAD=1.5,CAM_LAG=.08,FIRST=8;
+const SONG_LEN=BARS*4*BEAT;
+const SPOTS={LH:[-1.5,-1.5],RH:[1.5,-1.5],LS:[-2.1,-.1],RS:[2.1,-.1],LL:[-1.4,1.6],RL:[1.4,1.6],TOP:[0,-2.3]};
+const BONES=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+const C={a:'#ff5a4e',b:'#ffe14d',c:'#4df0c0',ink:'#f4fbf8',bg:'#062a2f'};
+
+let pose=null,ac=null,master=null,noiseBuf=null,wake=null;
+let state='menu',diff='normal',chart=[],songStart=0,step=0;
+let score=0,combo=0,maxCombo=0,counts={perfect:0,good:0,miss:0},pops=[];
+let body=null,sm={},anchor=null,lastVT=-1;
+
+const status=t=>$('#status').textContent=t;
+if(!window.isSecureContext)status('Obs: sidan måste öppnas via https:// för att kameran ska fungera.');
+
+/* ---------- svårighetsgrad ---------- */
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{
+  diff=b.dataset.d;
+  document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+});
+
+/* ---------- kamera & modell ---------- */
+async function startCam(){
+  if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(new Error('Ingen kamera tillgänglig'),{name:'NoCam'});
+  const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}});
+  video.srcObject=s;await video.play();
+}
+async function loadPose(){
+  status('Laddar rörelsemodellen …');
+  const v='0.10.14',base=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
+  const {FilesetResolver,PoseLandmarker}=await import(`${base}/vision_bundle.mjs`);
+  const fs=await FilesetResolver.forVisionTasks(`${base}/wasm`);
+  const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:d},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.5,minTrackingConfidence:.5});
+  try{return await PoseLandmarker.createFromOptions(fs,opts('GPU'))}
+  catch(e){return await PoseLandmarker.createFromOptions(fs,opts('CPU'))}
+}
+function errMsg(e){
+  if(e.name==='NotAllowedError')return 'Kameran nekades. Tillåt kameran för sidan i webbläsarens inställningar och försök igen.';
+  if(!window.isSecureContext)return 'Kameran kräver att sidan öppnas via https://.';
+  if(e.name==='NoCam'||e.name==='NotFoundError')return 'Hittade ingen kamera på enheten.';
+  return 'Något gick fel: '+(e.message||e);
+}
+
+/* ---------- koordinater: video -> skärm (speglad, "cover") ---------- */
+function toScreen(p){
+  const vw=video.videoWidth||640,vh=video.videoHeight||480,s=Math.max(W/vw,H/vh),dw=vw*s,dh=vh*s;
+  return{x:(W-dw)/2+(1-p.x)*dw,y:(H-dh)/2+p.y*dh,v:p.visibility??1};
+}
+function detect(){
+  if(!pose||video.readyState<2||video.currentTime===lastVT)return;
+  lastVT=video.currentTime;
+  let r;try{r=pose.detectForVideo(video,performance.now())}catch(e){return}
+  const lm=r.landmarks&&r.landmarks[0];
+  if(!lm){body=null;return}
+  const P=lm.map(toScreen),ls=P[11],rs=P[12];
+  if(ls.v<.4||rs.v<.4){body=null;return}
+  const k=.55,s=(key,p)=>{const o=sm[key];sm[key]=o?{x:o.x+(p.x-o.x)*k,y:o.y+(p.y-o.y)*k,v:p.v}:p;return sm[key]};
+  const hand=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,v:Math.min(a.v,b.v)});
+  const sw=Math.max(30,Math.hypot(ls.x-rs.x,ls.y-rs.y));
+  sm.sw=sm.sw?sm.sw+(sw-sm.sw)*.2:sw;
+  body={P,sc:s('sc',{x:(ls.x+rs.x)/2,y:(ls.y+rs.y)/2}),sw:sm.sw,hands:[s('L',hand(P[15],P[19])),s('R',hand(P[16],P[20]))]};
+}
+
+/* ---------- ljud (syntetiserad låt) ---------- */
+function initAudio(){
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  master=ac.createGain();master.gain.value=.8;
+  const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+  noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);
+  const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+}
+function env(g,t,a,peak,dec){g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(.0001,t+a+dec)}
+function kick(t){const o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(42,t+.25);env(g,t,.002,1,.38);o.connect(g);g.connect(master);o.start(t);o.stop(t+.45)}
+function noise(t,f,dec,vol,type){const s=ac.createBufferSource(),fl=ac.createBiquadFilter(),g=ac.createGain();s.buffer=noiseBuf;fl.type=type||'highpass';fl.frequency.value=f;env(g,t,.001,vol,dec);s.connect(fl);fl.connect(g);g.connect(master);s.start(t,Math.random()*.5);s.stop(t+dec+.05)}
+function tone(t,f,dur,type,vol,cut){const o=ac.createOscillator(),g=ac.createGain(),fl=ac.createBiquadFilter();o.type=type;o.frequency.value=f;fl.type='lowpass';fl.frequency.value=cut;env(g,t,.005,vol,dur);o.connect(fl);fl.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.05)}
+const ROOT=[110,87.31,130.81,98];
+const CHORD=[[220,261.63,329.63],[174.61,220,261.63],[261.63,329.63,392],[196,246.94,293.66]];
+function playStep(n,t){
+  const bar=Math.floor(n/16),s=n%16,ch=bar%4,intro=bar<2,outro=bar>=BARS-2;
+  if(s%4===0)kick(t);
+  if(intro)return;
+  if(s===4||s===12){noise(t,1500,.16,.55,'bandpass');tone(t,190,.08,'triangle',.3,2000)}
+  if(s%2===0)noise(t,7000,s%4===2?.09:.035,.16);
+  if(outro)return;
+  if(s%2===0)tone(t,ROOT[ch]*(s%4===2?2:1),.15,'sawtooth',.26,700);
+  if(bar>=10&&s%2===1)tone(t,CHORD[ch][(s>>1)%3]*2,.08,'square',.05,2600);
+  if(s===0&&bar%2===0)CHORD[ch].forEach(f=>tone(t,f,BEAT*3,'triangle',.05,1800));
+}
+function scheduler(){
+  const ahead=ac.currentTime+.12,total=BARS*16;
+  while(step<total&&songStart+step*BEAT/4<ahead){playStep(step,songStart+step*BEAT/4);step++}
+}
+const songNow=()=>ac.currentTime-songStart-(ac.outputLatency||ac.baseLatency||0);
+function blip(g){if(ac)tone(ac.currentTime,g==='perfect'?1320:880,.08,'sine',.22,8000)}
+
+/* ---------- koreografi ---------- */
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function makeChart(d){
+  const R=rng(Date.now()),out=[],Ls=['LH','LS','LL'],Rs=['RH','RS','RL'];
+  let side=0;
+  for(let b=FIRST;b<(BARS-2)*4;b++){
+    const bar=Math.floor(b/4),step=d==='easy'?2:(bar<10?2:1);
+    if(b%step)continue;
+    if(d!=='easy'&&b%4===0&&bar%4===3){const i=Math.floor(R()*3);out.push({t:b*BEAT,spot:Ls[i]},{t:b*BEAT,spot:Rs[i]});continue}
+    if(R()<.08){out.push({t:b*BEAT,spot:'TOP'});continue}
+    out.push({t:b*BEAT,spot:(side?Rs:Ls)[Math.floor(R()*3)]});side^=1;
+  }
+  return out.map(n=>Object.assign(n,{state:'wait'}));
+}
+function spotPos(k){
+  const [ox,oy]=SPOTS[k],a=anchor,r=Math.max(32,Math.min(70,a.sw*.42));
+  const x=Math.max(r+8,Math.min(W-r-8,a.x+ox*a.sw)),y=Math.max(r+76,Math.min(H-r-70,a.y+oy*a.sw));
+  return{x,y,r,col:k==='TOP'?C.b:k[0]==='L'?C.a:C.c};
+}
+
+/* ---------- spelflöde ---------- */
+function show(id){['menu','end'].forEach(s=>$('#'+s).classList.toggle('hidden',s!==id));$('#hud').classList.toggle('hidden',id!==null);$('#quit').classList.toggle('hidden',id!==null)}
+function begin(){
+  chart=makeChart(diff);score=combo=maxCombo=0;counts={perfect:0,good:0,miss:0};pops=[];step=0;
+  anchor={x:W/2,y:H*.38,sw:Math.min(W,H)*.15};
+  songStart=ac.currentTime+.15;state='play';show(null);
+}
+function finish(){
+  if(state!=='play')return;
+  state='end';
+  try{master.gain.setTargetAtTime(0,ac.currentTime,.05);setTimeout(()=>{master.gain.value=.8},400)}catch(e){}
+  const tot=counts.perfect+counts.good+counts.miss,acc=tot?(counts.perfect+counts.good*.5)/tot:0;
+  $('#grade').textContent=acc>=.9?'S':acc>=.75?'A':acc>=.55?'B':acc>=.35?'C':'D';
+  $('#final').textContent=score.toLocaleString('sv-SE')+' p';
+  $('#stats').innerHTML=[['Perfekt',counts.perfect],['Bra',counts.good],['Miss',counts.miss],['Bästa kombo',maxCombo],['Träffsäkerhet',Math.round(acc*100)+' %']].map(([k,v])=>`<li>${k}<br><b>${v}</b></li>`).join('');
+  show('end');
+}
+function judge(n,g){
+  n.state='done';counts[g]++;
+  if(g==='miss')combo=0;
+  else{combo++;maxCombo=Math.max(maxCombo,combo);score+=Math.round((g==='perfect'?300:100)*(1+Math.min(combo,40)/20));blip(g)}
+  pops.push({x:n.x,y:n.y,txt:g==='perfect'?'Perfekt!':g==='good'?'Bra!':'Miss',col:g==='perfect'?C.b:g==='good'?C.c:'#ffffffaa',t0:performance.now()});
+}
+function update(t){
+  scheduler();
+  if(body){const k=t<FIRST*BEAT?.1:.02;anchor.x+=(body.sc.x-anchor.x)*k;anchor.y+=(body.sc.y-anchor.y)*k;anchor.sw+=(body.sw-anchor.sw)*k}
+  for(const n of chart){
+    if(n.state==='wait'&&t>=n.t-LEAD){n.state='live';Object.assign(n,spotPos(n.spot))}
+    if(n.state!=='live')continue;
+    const dt=t-CAM_LAG-n.t;
+    if(body&&dt>=-.32){
+      const hit=body.hands.some(h=>h.v>.3&&Math.hypot(h.x-n.x,h.y-n.y)<n.r*1.35);
+      if(hit){if(dt>=-.13){judge(n,dt<.13?'perfect':'good');continue}n.early=true}
+    }
+    if(dt>.25)judge(n,n.early?'good':'miss');
+  }
+  $('#sc').textContent=score.toLocaleString('sv-SE');$('#cb').textContent=combo;
+  if(t>SONG_LEN+.3)finish();
+}
+
+/* ---------- ritning ---------- */
+function text(s,x,y,size,col){ctx.font=`${size}px Bungee, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=6;ctx.strokeStyle='rgba(6,42,47,.85)';ctx.strokeText(s,x,y);ctx.fillStyle=col;ctx.fillText(s,x,y)}
+function draw(t){
+  ctx.fillStyle=C.bg;ctx.fillRect(0,0,W,H);
+  if(video.readyState>=2){
+    const vw=video.videoWidth,vh=video.videoHeight,s=Math.max(W/vw,H/vh),dw=vw*s,dh=vh*s;
+    ctx.save();ctx.globalAlpha=state==='play'?.45:.25;ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(video,(W-dw)/2,(H-dh)/2,dw,dh);ctx.restore();
+  }
+  if(state!=='play')return;
+  if(body){
+    ctx.lineCap='round';ctx.lineWidth=6;ctx.strokeStyle='rgba(77,240,192,.75)';ctx.beginPath();
+    for(const [a,b] of BONES){const p=body.P[a],q=body.P[b];if(p.v>.4&&q.v>.4){ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y)}}
+    ctx.stroke();
+    body.hands.forEach((h,i)=>{if(h.v<.3)return;ctx.beginPath();ctx.arc(h.x,h.y,16,0,7);ctx.fillStyle=i?C.c:C.a;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.ink;ctx.stroke()});
+  }
+  for(const n of chart){
+    if(n.state!=='live')continue;
+    const p=Math.max(0,(n.t-t)/LEAD);
+    ctx.globalAlpha=Math.min(1,(1-p)*3);
+    ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,7);ctx.fillStyle=n.col+'55';ctx.fill();ctx.lineWidth=5;ctx.strokeStyle=n.col;ctx.stroke();
+    ctx.beginPath();ctx.arc(n.x,n.y,n.r*(1+2*p),0,7);ctx.lineWidth=3;ctx.strokeStyle=C.ink;ctx.stroke();
+    ctx.globalAlpha=1;
+  }
+  const now=performance.now();
+  pops=pops.filter(o=>now-o.t0<700);
+  for(const o of pops){const k=(now-o.t0)/700;ctx.globalAlpha=1-k;text(o.txt,o.x,o.y-30-k*40,26,o.col);ctx.globalAlpha=1}
+  if(t<FIRST*BEAT){
+    const left=Math.ceil((FIRST*BEAT-t)/BEAT);
+    text(left>4?'Gör dig redo':String(left),W/2,H*.5,left>4?34:96,C.b);
+  }
+  if(!body)text('Jag ser dig inte – backa en bit',W/2,H-110,18,C.ink);
+  ctx.fillStyle='rgba(255,255,255,.15)';ctx.fillRect(0,H-6,W,6);
+  ctx.fillStyle=C.b;ctx.fillRect(0,H-6,W*Math.min(1,Math.max(0,t/SONG_LEN)),6);
+}
+function frame(){
+  requestAnimationFrame(frame);
+  detect();
+  const t=state==='play'?songNow():0;
+  if(state==='play')update(t);
+  draw(t);
+}
+requestAnimationFrame(frame);
+
+/* ---------- knappar ---------- */
+$('#start').onclick=async()=>{
+  const btn=$('#start');btn.disabled=true;
+  try{
+    if(!ac)initAudio();
+    const res=ac.resume();
+    if(!video.srcObject){status('Startar kameran …');await startCam()}
+    await res;
+    if(!pose)pose=await loadPose();
+    try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
+    status('');begin();
+  }catch(e){console.error(e);status(errMsg(e))}
+  btn.disabled=false;
+};
+$('#again').onclick=()=>{ac.resume();begin()};
+$('#toMenu').onclick=()=>show('menu');
+$('#quit').onclick=finish;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)finish()});
+}
+</script>
+</body>
+</html>
